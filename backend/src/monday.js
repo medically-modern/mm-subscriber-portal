@@ -13,7 +13,9 @@ const API_URL = process.env.MONDAY_API_URL || "https://api.monday.com/v2";
 // Subscription board until Monday is left) afterwards, exactly as sent, in the background. It never throws and
 // never delays Monday's answer. OFF unless FRIDAY_FORWARD=1 with FRIDAY_URL, FRIDAY_API_KEY and FRIDAY_BOARD_IDS
 // (18407459988). A give-up is pushed to ntfy when NTFY_BASE (or NTFY_URL) and NTFY_TOPIC are set.
-const fridayForward = createFridayForward({ env: process.env, log: console.log, service: "mm-subscriber-portal" });
+// Its alerts go out in the one alert format (alerts.js, §5.134 step 2), runbook docs/alerts.md.
+const { fridayForwardAlert } = require("./alerts");
+const fridayForward = createFridayForward({ env: process.env, log: console.log, service: "mm-subscriber-portal", alert: fridayForwardAlert() });
 
 // The Friday read shadow (src/fridayShadow.js, the same file every service that reads Monday carries): after a READ
 // through mondayQuery has Monday's answer, the read and that answer are handed to Friday's /v2/shadow, which runs it on

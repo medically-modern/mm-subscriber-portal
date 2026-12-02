@@ -14,7 +14,7 @@ const between = (s, from, to) => s.slice(s.indexOf(from), s.indexOf(to, s.indexO
 
 test("mondayQuery forwards after every error check and before it returns Monday's answer", () => {
   const src = read("monday.js");
-  assert.match(src, /const fridayForward = createFridayForward\(\{ env: process\.env, log: console\.log, service: "mm-subscriber-portal" \}\);/);
+  assert.match(src, /const fridayForward = createFridayForward\(\{ env: process\.env, log: console\.log, service: "mm-subscriber-portal", alert: fridayForwardAlert\(\) \}\);/);
   const q = between(src, "async function mondayQuery(", "// ─── Find patient by phone");
   const hook = q.indexOf("fridayForward.onMutation({ query, variables, data: data.data })");
   assert.ok(hook > -1, "mondayQuery hands the mutation to Friday");

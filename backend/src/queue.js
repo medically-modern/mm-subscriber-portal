@@ -1,4 +1,8 @@
 const { Queue, Worker } = require("bullmq");
+const { alertNow, onceEvery, safeError } = require("./alertWatch");
+
+// A write whose caller stopped waiting (15 s) was told "processing in background": a dead letter is lost silently.
+const deadWriteOnce = onceEvery();
 
 const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
 
@@ -76,6 +80,16 @@ function startWorker(mondayQuery) {
   _worker.on("failed", (job, err) => {
     if (job.attemptsMade >= job.opts.attempts) {
       console.error(`[queue] DEAD LETTER — ${job.data.label} failed after ${job.attemptsMade} attempts: ${err.message}`);
+      const itemId = job.data.variables && job.data.variables.itemId;
+      if (deadWriteOnce(`${job.data.label}:${itemId}`)) {
+        alertNow({
+          kind: "monday-write-dead", level: "error", what: "a patient's portal change was dropped after every retry",
+          impact: "A change the patient saved in the portal (the column in the alert) is not on their Subscription row; nothing retries it.",
+          check: "Railway logs for mm-patient-portal ([queue] DEAD LETTER); the item's column on the Subscription board",
+          detail: `${job.data.label} failed after ${job.attemptsMade} tries: ${safeError(err)}`,
+          ids: { item: itemId },
+        });
+      }
     }
   });
 

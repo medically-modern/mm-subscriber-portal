@@ -8,6 +8,23 @@ const { requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS }
 const { getPatientData, createPatientRequest, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
 const { queueHealthCheck } = require("./queue");
 const { redis, getCachedPatientData, cachePatientData, invalidatePatientCache, healthCheck } = require("./redis");
+const { alertNow, onceEvery, safeError, missingSettings, installCrashAlerts } = require("./alertWatch");
+
+// A crash pushes one alert with its error, then exits 1 as before (alertWatch.js).
+installCrashAlerts();
+const alertOncePerHour = onceEvery();
+
+/* A patient's change (profile, note, pause, request) that failed: they saw an error and may or may not try again.
+   Once per route an hour; the route only, never the patient. */
+function patientChangeFailed(route, err, detail) {
+  if (!alertOncePerHour(`change:${route}`)) return;
+  alertNow({
+    kind: "patient-change-failed", level: "warn", what: `a patient's ${route} was not saved`,
+    impact: "The patient saw an error (or a partial save); if they don't try again, the change or request never reaches the team. Others this hour on this route are not alerted.",
+    check: "Railway logs for mm-patient-portal ([api]); Monday's status and GET /health (redis, queue)",
+    detail: detail || `Error: ${safeError(err)}`,
+  });
+}
 
 const app = express();
 
@@ -197,6 +214,7 @@ app.post("/api/me/update", apiLimiter, requireAuth, async (req, res) => {
     await invalidatePatientCache(req.uid);
 
     if (result.partial) {
+      patientChangeFailed("profile update", null, `${result.failures.length} of ${result.saved + result.failures.length} fields failed: ${result.failures.map((f) => String(f).split(":")[0]).join(", ")}`);
       // Some fields saved, some failed — tell user which ones
       const failedNames = result.failures.map((f) => f.split(":")[0]);
       return res.status(207).json({
@@ -210,6 +228,7 @@ app.post("/api/me/update", apiLimiter, requireAuth, async (req, res) => {
     res.json({ success: true, message: "Changes saved!" });
   } catch (err) {
     console.error("[api] Update error:", err.message, err.stack);
+    patientChangeFailed("profile update", err);
     res.status(500).json({ error: "Failed to save changes. Please try again." });
   }
 });
@@ -225,6 +244,7 @@ app.post("/api/me/note", apiLimiter, requireAuth, async (req, res) => {
     res.json({ success: true, message: "Note saved!" });
   } catch (err) {
     console.error("[api] Note error:", err.message);
+    patientChangeFailed("note", err);
     res.status(500).json({ error: "Failed to save note. Please try again." });
   }
 });
@@ -241,6 +261,7 @@ app.post("/api/me/pause", apiLimiter, requireAuth, async (req, res) => {
     res.json({ success: true, message: "Your subscription has been paused." });
   } catch (err) {
     console.error("[api] Pause error:", err.message);
+    patientChangeFailed("pause", err);
     res.status(500).json({ error: "Failed to pause subscription. Please try again." });
   }
 });
@@ -280,6 +301,7 @@ app.post("/api/me/request", apiLimiter, requireAuth, async (req, res) => {
     res.json({ success: true, message: "Your request has been submitted. Our team will review it shortly." });
   } catch (err) {
     console.error("[api] Error creating patient request:", err.message);
+    patientChangeFailed("request", err);
     res.status(500).json({ error: "Unable to submit your request. Please try again." });
   }
 });
@@ -290,4 +312,15 @@ app.listen(PORT, () => {
   console.log(`[portal-api] Patient portal backend running on port ${PORT}`);
   // Initialize write queue after server is listening
   initWriteQueue();
+  // Without these no patient can sign in or save a change: say so at startup (names only).
+  const missing = missingSettings();
+  if (missing.length) {
+    console.error(`[startup] Missing required settings: ${missing.join(", ")}`);
+    alertNow({
+      kind: "started-without-settings", level: "error", what: "started without required settings",
+      impact: "Patients cannot sign in (login texts) or save changes until the variables are set.",
+      check: "The Railway variables of mm-patient-portal (names in the alert; Josh changes them)",
+      detail: `Missing: ${missing.join(", ")}`,
+    });
+  }
 });

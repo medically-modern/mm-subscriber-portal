@@ -3,6 +3,10 @@ const jwt = require("jsonwebtoken");
 const { AUTH } = require("./config");
 const { storeAuthToken, getAuthToken, deleteAuthToken, checkAuthRateLimit, blacklistSession, isSessionBlacklisted } = require("./redis");
 const { sendSMS } = require("./sms");
+const { alertNow, onceEvery, safeError } = require("./alertWatch");
+
+// A login text that fails is hidden from the patient (they are told it is on its way): once an hour (alertWatch.js).
+const loginTextAlertOnce = onceEvery();
 const { findPatientByPhone } = require("./monday");
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -47,6 +51,14 @@ async function requestMagicLink(phone) {
       console.log(`[auth] Magic link sent to ***${digits.slice(-4)} for UID ${patient.uid}`);
     } catch (smsErr) {
       console.error(`[auth] SMS failed for ***${digits.slice(-4)}:`, smsErr.message || smsErr);
+      if (loginTextAlertOnce("login-text")) {
+        alertNow({
+          kind: "login-text-not-sent", level: "error", what: "a patient's portal login text was not sent",
+          impact: "The patient was told a login link is on its way and it never arrives; if RingCentral is down, no patient can sign in. Others this hour are not alerted.",
+          check: "Railway logs for mm-patient-portal ([auth] SMS failed); RingCentral sign-in (RC_*) if a 401/403",
+          detail: `Error: ${safeError(smsErr)}`, tags: ["warning"],
+        });
+      }
       // Still return success — don't reveal SMS failure to client
       // Token is in Redis, link is valid if we can retry SMS
     }

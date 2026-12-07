@@ -6,9 +6,10 @@ command-center-test). Each entry has the same parts, so a person on alert duty c
 
 Service: **mm-patient-portal** (Railway service `mm-patient-portal`, code `backend/`; the subscriber portal pages are `frontend/` and `docs/`). Health: `GET /health` (Redis, the SMS queue, `friday`, `friday_shadow`). It reads ntfy from `NTFY_BASE` (or `NTFY_URL`) and `NTFY_TOPIC`. In the forward it names itself `mm-subscriber-portal`; alerts carry the Railway name.
 
-Today this service's only alerts come from the Friday forward (`backend/src/fridayForward.js`, shared byte for
-byte with the other services, not edited here), which hands Friday every change Monday accepted from this
-service. Alerts are built by `backend/src/alerts.js` through `backend/src/alertFormat.js` (a port of the reference
+Until 2026-12-07 this service's only alerts came from the Friday forward (`backend/src/fridayForward.js`, shared
+byte for byte with the other services, not edited here), which hands Friday every change Monday accepted from this
+service. From 2026-12-07 failures that were only logged alert too (`backend/src/alertWatch.js`, below the Friday
+kinds). Alerts are built by `backend/src/alerts.js` through `backend/src/alertFormat.js` (a port of the reference
 in command-center-test). No alert names a patient.
 
 **Never, without Josh:** rerun a paid job that failed, write to Monday or production data, text a patient, or
@@ -47,3 +48,48 @@ change a Railway variable.
 - **Do:** `GET /health` → `friday`.
 - **Escalate when:** it repeats.
 - **Claude Code:** "Read the last friday-forward-problem alert from mm-patient-portal, find the raise() call in fridayForward.js that sent it, and add a kind for it in alerts.js with a docs/alerts.md entry."
+
+---
+
+The kinds below were added on 2026-12-07 (§5.134 step 4, "fill the silences"). Deduped in
+`backend/src/alertWatch.js`: once an hour per route, or once per column and item.
+
+## login-text-not-sent
+- **What it means:** a patient asked for a portal login link and RingCentral refused the text. The patient is told it is on its way (by design: the page never reveals whether a phone is known). Once an hour.
+- **Impact:** that patient cannot sign in; if RingCentral is down or signed out, no patient can.
+- **Is it us?** RingCentral 401/403 = its sign-in (`RC_*`); 5xx = RingCentral. The error is in the alert.
+- **Do:** fix the sign-in or wait out the outage; the patient can request a new link.
+- **Escalate when:** it repeats the next hour.
+- **Claude Code:** "Read the last login-text-not-sent alert for mm-patient-portal (ntfy skill) and find RingCentral's answer in its Railway logs."
+
+## monday-write-dead
+- **What it means:** a queued Monday write (`monday-writes`) failed every retry. Its caller had stopped waiting after 15 s and told the patient it was saved ("processing in background"). Once per column and item an hour.
+- **Impact:** a change the patient saved (the column in the alert) is not on their Subscription row.
+- **Is it us?** Monday refusing the value or down, or `MONDAY_TOKEN`; the error is in the alert.
+- **Do:** a person fixes the row from what the patient asked for (Railway logs for `[queue] DEAD LETTER`).
+- **Escalate when:** several in an hour.
+- **Claude Code:** "Read the last monday-write-dead alerts for mm-patient-portal and find the Monday errors in its Railway logs (read-only)."
+
+## patient-change-failed
+- **What it means:** a patient's profile update (all or some fields), note, pause or request failed and they saw an error. Once per route an hour.
+- **Impact:** if the patient doesn't try again, the change or request never reaches the team.
+- **Is it us?** Usually Monday or Redis (the write queue); the error or the failed field names are in the alert.
+- **Do:** check Monday's status and `GET /health`; fix the cause.
+- **Escalate when:** it repeats the next hour, or on pause / request (a patient asked for something).
+- **Claude Code:** "Read the last patient-change-failed alert for mm-patient-portal and find the error in its Railway logs."
+
+## process-crashed
+- **What it means:** an uncaught exception or unhandled promise rejection; the process exits 1 as Node always did and Railway restarts it.
+- **Impact:** requests in flight were dropped (a save or a sign-in).
+- **Is it us?** Yes: a bug, or Redis down.
+- **Do:** read the stack in Railway's logs; check `GET /health` after the restart.
+- **Escalate when:** it repeats (a crash loop).
+- **Claude Code:** "Read the last process-crashed alert for mm-patient-portal, find the stack in Railway's logs and propose a fix."
+
+## started-without-settings
+- **What it means:** at startup a required variable was unset (names in the alert): `MONDAY_TOKEN`, `JWT_SECRET`, `REDIS_URL`, `RC_SERVER_URL`, `RC_CLIENT_ID`, `RC_CLIENT_SECRET`, `RC_JWT`, `RC_FROM_NUMBER`.
+- **Impact:** patients cannot sign in or save changes until it is set.
+- **Is it us?** Yes: a Railway variable is missing.
+- **Do:** tell Josh; only he changes Railway variables.
+- **Escalate when:** always.
+- **Claude Code:** "Check (names only, never values) which required variables mm-patient-portal is missing."

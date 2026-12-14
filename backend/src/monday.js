@@ -14,6 +14,7 @@ const API_URL = process.env.MONDAY_API_URL || "https://api.monday.com/v2";
 // never delays Monday's answer. OFF unless FRIDAY_FORWARD=1 with FRIDAY_URL, FRIDAY_API_KEY and FRIDAY_BOARD_IDS
 // (18407459988). A give-up is pushed to ntfy when NTFY_BASE (or NTFY_URL) and NTFY_TOPIC are set.
 // Its alerts go out in the one alert format (alerts.js, §5.134 step 2), runbook docs/alerts.md.
+const { usPhone } = require("./loginCode");
 const { fridayForwardAlert } = require("./alerts");
 const fridayForward = createFridayForward({ env: process.env, log: console.log, service: "mm-subscriber-portal", alert: fridayForwardAlert() });
 
@@ -154,8 +155,13 @@ async function findPatientByPhone(phone) {
 // ─── Every row on a phone number, for the app's sign-in (loginCode.js) ───
 // Unlike findPatientByPhone this never picks one: a number can belong to a whole family.
 
+// ⚠️ Search with the ten digits ALONE. Monday matches a phone column by "contains", and given two values wants both: with
+// ["3105550142", "13105550142"] it returned only rows stored with the leading 1 and silently missed the rest (live board,
+// 2026-12-14). "Contains" can also match a longer number, so the caller's rows are checked to be exactly this phone.
+const onThisPhone = (digits, text) => usPhone(text) === usPhone(digits);
+
 async function findPatientsByPhone(phone) {
-  const digits = phone.replace(/\D/g, "");
+  const digits = usPhone(phone);
   const safeBoard = validateNumericId(SUBSCRIPTION_BOARD_ID, "board ID");
   const phoneCol = validateColumnId(COLUMNS.PHONE);
   const uidCol = validateColumnId(COLUMNS.PATIENT_UID);
@@ -166,14 +172,14 @@ async function findPatientsByPhone(phone) {
     items_page_by_column_values(
       board_id: ${safeBoard},
       limit: 100,
-      columns: [{column_id: "${phoneCol}", column_values: ["${digits}", "1${digits}"]}]
+      columns: [{column_id: "${phoneCol}", column_values: ["${digits}"]}]
     ) {
-      items { id name column_values(ids: ["${uidCol}", "${dobCol}", "${statusCol}"]) { id text } }
+      items { id name column_values(ids: ["${uidCol}", "${dobCol}", "${statusCol}", "${phoneCol}"]) { id text } }
     }
   }`);
 
   const text = (item, id) => item.column_values.find((c) => c.id === id)?.text || "";
-  return (data.items_page_by_column_values?.items || []).map((item) => ({
+  return (data.items_page_by_column_values?.items || []).filter((item) => onThisPhone(digits, text(item, phoneCol))).map((item) => ({
     itemId: item.id, name: item.name, uid: text(item, uidCol) || null, dob: text(item, dobCol), status: text(item, statusCol),
   }));
 }
@@ -200,16 +206,16 @@ async function findOrderRows(uid) {
 
 async function findBillRows(phone) {
   const { phone: phoneCol, ...fields } = CLAIM_COLUMNS;
-  const digits = phone.replace(/\D/g, "");
+  const digits = usPhone(phone);
   const data = await mondayQuery(
     `query ($board: ID!, $col: String!, $phones: [String]!, $ids: [String!]) {
       items_page_by_column_values(board_id: $board, limit: 100, columns: [{column_id: $col, column_values: $phones}]) {
         items { id name group { id } column_values(ids: $ids) { id text } }
       }
     }`,
-    { board: CLAIMS_BOARD_ID, col: phoneCol, phones: [digits, `1${digits}`], ids: Object.values(fields) }
+    { board: CLAIMS_BOARD_ID, col: phoneCol, phones: [digits], ids: [phoneCol, ...Object.values(fields)] }
   );
-  return (data.items_page_by_column_values?.items || []).map((item) => ({
+  return (data.items_page_by_column_values?.items || []).filter((item) => onThisPhone(digits, item.column_values.find((c) => c.id === phoneCol)?.text)).map((item) => ({
     itemId: String(item.id), name: item.name, group: item.group?.id || "",
     ...Object.fromEntries(Object.entries(fields).map(([k, id]) => [k, item.column_values.find((c) => c.id === id)?.text || ""])),
   }));

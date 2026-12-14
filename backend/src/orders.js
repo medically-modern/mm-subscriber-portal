@@ -111,7 +111,7 @@ function createOrders({ findOrderRows, secret, env = process.env, fetchImpl = (.
     return { status: res.status, data: await res.json().catch(() => ({})) };
   }
 
-  const allowedRows = async (uid) => (await findOrderRows(uid)).filter((r) => appMayUse(r.name, env));
+  const allowedRows = async (uid) => (await findOrderRows(uid)).filter((r) => appMayUse({ name: r.name, uid }, env));
 
   /** open (with a session), answered, or waiting (no link yet, or the gate closed it). */
   async function openRow(row, ip) {

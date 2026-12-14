@@ -37,8 +37,8 @@ function friendlyInsurer(raw) {
 const lower = (s) => String(s || "").trim().toLowerCase();
 const isOwed = (row) => OWED_GROUPS.has(row.group) && BILLED.has(lower(row.sendInvoice)) && OWED_STATUSES.has(lower(row.status));
 
-/** On a plan: the service wrote a Plan Status that isn't a refusal. Its text is for staff and never sent to the app. */
-const onPlan = (row) => Boolean(row.planStatus.trim()) && !/^payment plan not created/i.test(row.planStatus.trim());
+/** On a plan: the service wrote a Plan Status that isn't a refusal or a cancelled (VOIDED) plan. Its text is for staff and never sent to the app. */
+const onPlan = (row) => Boolean(row.planStatus.trim()) && !/^payment plan (not created|voided)/i.test(row.planStatus.trim());
 /** The payment service's rule: any payment is the whole balance, except on a plan, where only the charge id ends it. */
 const isPaid = (row) => (onPlan(row) ? Boolean(row.chargeId) : Boolean(row.chargeId) || num(row.paidAmount) > 0);
 
@@ -93,10 +93,10 @@ function createBills({ getPatient, findBillRows, secret, env = process.env, fetc
     if (!enabled()) return [];
     const patient = await getPatient(uid);
     const phone = usPhone(patient?.phone), dob = parseDob(patient?.dob);
-    if (!phone || !dob || !appMayUse(patient.name, env)) return [];
+    if (!phone || !dob || !appMayUse({ name: patient.name, uid }, env)) return [];
     return (await findBillRows(phone)).filter((r) => {
       const d = parseDob(r.dob);
-      return d && (sameDob(d, dob) || sameDob(dob, d)) && /^[0-9a-f]{64}$/i.test(r.token || "") && appMayUse(r.name, env);
+      return d && (sameDob(d, dob) || sameDob(dob, d)) && /^[0-9a-f]{64}$/i.test(r.token || "") && appMayUse({ name: r.name, uid }, env);
     });
   }
 

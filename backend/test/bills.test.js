@@ -92,6 +92,12 @@ test("a plan paid in full is history; a refused plan is an ordinary bill", async
   const [b] = await s.api.list("u"); assert.equal(b.state, "due"); assert.ok(!JSON.stringify(b).includes("not created"));
 });
 
+test("a cancelled plan is an ordinary bill again, and can ask for a new plan", async () => {
+  const s = setup({ rows: [{ ...ROW, sendInvoice: "Payment plan", planStatus: "Payment plan VOIDED" }] });
+  const [b] = await s.api.list("u"); assert.equal(b.state, "due");
+  assert.equal((await s.api.requestPlan("u", b.id, { payments: 2, email: "a@example.com" })).status, 200);
+});
+
 test("asking to pay over time tells staff the count and email, and makes no plan itself", async () => {
   const s = setup(); const [b] = await s.api.list("u");
   assert.equal((await s.api.requestPlan("u", b.id, { payments: 3, email: "a@example.com" })).status, 200);

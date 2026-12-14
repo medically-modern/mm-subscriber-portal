@@ -11,7 +11,7 @@
 // a birth date or a name. Everything outside is passed in, so the tests need no Redis, Monday or RingCentral.
 
 const crypto = require("crypto");
-const { appMayUse } = require("./appAccess");
+const { appMayUse, isTestRow, isAllowedUid } = require("./appAccess");
 const { REVIEW_UID, reviewLogin } = require("./reviewAccount");
 
 const CODE_TTL = 600;            // 10 minutes
@@ -82,10 +82,10 @@ function createLoginCode({ redis, findPatients, sendSMS, issueSession, alert, al
   }
 
   async function sendCode(phone) {
-    const patients = (await findPatients(phone)).filter((p) => isSubscriber(p) && appMayUse(p.name, env));
+    const patients = (await findPatients(phone)).filter((p) => isSubscriber(p) && appMayUse(p, env));
     if (!patients.length) { log("[login-code] requested for a phone with no patient"); return; }
-    // The same live-fire gate as the magic link. On a shared number every patient must be a [TEST] row.
-    if (env.PRODUCTION_SMS_ENABLED !== "true" && !patients.every((p) => String(p.name).includes("[TEST]"))) {
+    // The same live-fire gate as the magic link. On a shared number everyone must be a [TEST] row or in APP_ALLOWED_UIDS.
+    if (env.PRODUCTION_SMS_ENABLED !== "true" && !patients.every((p) => isTestRow(p.name) || isAllowedUid(p.uid, env))) {
       log("[login-code] SMS disabled: no code made or sent");
       return;
     }
@@ -139,7 +139,7 @@ function createLoginCode({ redis, findPatients, sendSMS, issueSession, alert, al
     }
     if (!crypto.timingSafeEqual(Buffer.from(saved, "hex"), Buffer.from(hash(phone, code), "hex"))) return { status: 401, error: NO_MATCH };
 
-    const patients = (await findPatients(phone)).filter((p) => isSubscriber(p) && appMayUse(p.name, env));
+    const patients = (await findPatients(phone)).filter((p) => isSubscriber(p) && appMayUse(p, env));
     const uids = new Set(patients.filter((p) => sameDob(parseDob(p.dob), dob)).map((p) => p.uid));
     if (uids.size === 0) {
       const unreadable = patients.find((p) => !parseDob(p.dob));

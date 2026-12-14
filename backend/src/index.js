@@ -5,7 +5,7 @@ const rateLimit = require("express-rate-limit");
 const { RedisStore } = require("rate-limit-redis");
 const cookieParser = require("cookie-parser");
 const { issueSession, requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS } = require("./auth");
-const { findPatientsByPhone, findOrderRows, getPatientData, appendHelpMessage, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
+const { findPatientsByPhone, findOrderRows, findBillRows, getPatientData, appendHelpMessage, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
 const { queueHealthCheck } = require("./queue");
 const { redis, getCachedPatientData, cachePatientData, invalidatePatientCache, healthCheck } = require("./redis");
 const { alertNow, onceEvery, safeError, missingSettings, installCrashAlerts } = require("./alertWatch");
@@ -18,6 +18,8 @@ const alertOncePerHour = onceEvery();
 const { createLoginCode } = require("./loginCode");
 const { reviewRoutes } = require("./reviewAccount");
 const { createOrders, FAILED: ORDERS_FAILED } = require("./orders");
+const { createBills, FAILED: BILLS_FAILED } = require("./bills");
+const bills = createBills({ getPatient: getPatientData, findBillRows, secret: () => process.env.JWT_SECRET });
 const orders = createOrders({ findOrderRows, secret: () => process.env.JWT_SECRET });
 const { sendSMS } = require("./sms");
 const loginCode = createLoginCode({
@@ -382,6 +384,33 @@ app.post("/api/orders/:id/answer", apiLimiter, requireAuth, reviewRoutes, async 
     res.status(503).json({ error: ORDERS_FAILED });
   }
 });
+
+// ═══════════════════════════════════════════════════════
+// BILLS IN THE APP (bills.js): through coins-form-payment. Off unless BILLING_API_URL is set.
+// ═══════════════════════════════════════════════════════
+
+function billRoute(what, run) {
+  return async (req, res) => {
+    try {
+      const { status = 200, ...body } = await run(req);
+      res.status(status).json(body);
+    } catch (err) {
+      console.error(`[bills] ${what} failed:`, safeError(err));
+      if (alertOncePerHour(`app-bills:${what}`)) {
+        alertNow({
+          kind: "app-bills-failed", level: "warn", what: `bills in the app: ${what} failed`,
+          impact: "A patient could not see or pay a bill in the app. Nothing was charged. The texted pay link still works. Others this hour are not alerted.",
+          check: "Railway logs for mm-patient-portal ([bills]); GET /health on coins-form-payment", detail: `Error: ${safeError(err)}`,
+        });
+      }
+      res.status(503).json({ error: BILLS_FAILED });
+    }
+  };
+}
+
+app.get("/api/bills", apiLimiter, requireAuth, reviewRoutes, billRoute("list", async (req) => ({ enabled: bills.enabled(), bills: await bills.list(req.uid, req.ip) })));
+app.post("/api/bills/:id/pay", apiLimiter, requireAuth, reviewRoutes, billRoute("pay", (req) => bills.pay(req.uid, req.params.id, req.ip)));
+app.post("/api/bills/:id/question", apiLimiter, requireAuth, reviewRoutes, billRoute("question", (req) => bills.ask(req.uid, req.params.id, req.body?.message, req.ip)));
 
 // ─── Start server ───
 const PORT = process.env.PORT || 3001;

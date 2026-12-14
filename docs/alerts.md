@@ -62,6 +62,14 @@ The kinds below were added on 2026-12-07 (§5.134 step 4, "fill the silences"). 
 - **Escalate when:** it repeats the next hour.
 - **Claude Code:** "Read the last login-text-not-sent alert for mm-patient-portal (ntfy skill) and find RingCentral's answer in its Railway logs."
 
+## app-bills-failed
+- **What it means:** the iPhone or Android app could not list, open payment for, or send a question about a bill: coins-form-payment or Monday could not be reached, or a pay link did not open its own claim. Once an hour per action.
+- **Impact:** that patient can't use Bills in the app for now. Nothing is charged by a failure here. The texted pay link still works.
+- **Is it us?** coins-form-payment or Monday down, or `BILLING_API_URL` wrong. The error is in the alert.
+- **Do:** check `GET /health` on coins-form-payment. To switch bills in the app off, remove `BILLING_API_URL` from mm-patient-portal; the payment page is not affected.
+- **Escalate when:** it repeats the next hour, or the error says a pay link opened a different claim (a token is on the wrong row).
+- **Claude Code:** "Read the last app-bills-failed alert for mm-patient-portal and find the [bills] lines in its Railway logs."
+
 ## app-order-answer-failed
 - **What it means:** a patient answered their order in the iPhone or Android app and reorder-patient-form could not save all of it, or could not be reached. Once an hour.
 - **Impact:** that order may not be confirmed. The texted link still works, unless part of the answer was saved.

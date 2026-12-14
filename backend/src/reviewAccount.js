@@ -31,6 +31,12 @@ const reviewOrder = () => ({
   insuranceWarning: false, supplyDays: 90, changeLink: "",
 });
 
+const reviewBills = () => [
+  { id: "review-bill", state: "due", dos: day(-40), insurer: "Aetna", total: 58, paidSoFar: 0, deductible: 0,
+    lines: [{ name: "CGM sensors", insurancePaid: 522, patientOwes: 58 }, { name: "Infusion sets", insurancePaid: 310, patientOwes: 0 }] },
+  { id: "review-paid", state: "paid", dos: day(-130), total: 44.75, paidDate: day(-98), receiptLink: "" },
+];
+
 /** {phone, code, dob} when the account is switched on, else null. */
 function reviewLogin(env = process.env) {
   const phone = String(env.REVIEW_LOGIN_PHONE || "").replace(/\D/g, "");
@@ -39,10 +45,12 @@ function reviewLogin(env = process.env) {
   return phone.length === 10 && /^\d{6}$/.test(code) && dob ? { phone, code, dob } : null;
 }
 
-/** Goes after requireAuth on every /api/me and /api/orders route: answers for the review account, passes everyone else on. */
+/** Goes after requireAuth on every /api/me, /api/orders and /api/bills route: answers for the review account, passes everyone else on. */
 function reviewRoutes(req, res, next) {
   if (req.uid !== REVIEW_UID) return next();
   if (!reviewLogin()) return res.status(401).json({ error: "Session expired" });
+  if (req.path === "/api/bills") return res.json({ enabled: true, bills: reviewBills() });
+  if (/^\/api\/bills\/[^/]+\/pay$/.test(req.path)) return res.status(409).json({ error: "This is the review account, so it can't be charged. For a patient, this opens Stripe's payment page." });
   if (req.path === "/api/orders") return res.json({ orders: [reviewOrder()] });
   if (req.path.startsWith("/api/orders/") && req.method === "GET") return res.json({ estimate: { text: "$58.00", note: "" } });
   if (req.path.startsWith("/api/orders/")) {

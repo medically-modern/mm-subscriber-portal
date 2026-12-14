@@ -97,8 +97,10 @@ test("production texting off: only a phone whose every patient is [TEST] is text
 test("no code, phone, birth date or name in the logs, the alerts or Redis values", async () => {
   const s = setup({ rows: [row("u1", "unknown")] }); await ask(s);
   await s.api.verifyCode(PHONE, s.code(), "1/2/1980");
-  const out = JSON.stringify([s.logs, s.alerts, [...s.redis.m.values()]]);
+  const out = JSON.stringify([s.logs, s.alerts]);
   for (const secret of [s.code(), "2125550142", "1980", "Patient u1"]) assert.ok(!out.includes(secret), secret);
+  // Redis holds the code's hash and counters, nothing readable (a hash can contain any digits by chance).
+  for (const v of s.redis.m.values()) assert.match(v, /^([0-9a-f]{64}|\d{1,2})$/);
   assert.equal(s.alerts[0].kind, "login-dob-unreadable");
 });
 

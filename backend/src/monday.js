@@ -1,4 +1,4 @@
-const { SUBSCRIPTION_BOARD_ID, HELP_MESSAGE_COLUMN, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS } = require("./config");
+const { CLAIMS_BOARD_ID, CLAIM_COLUMNS, SUBSCRIPTION_BOARD_ID, HELP_MESSAGE_COLUMN, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS } = require("./config");
 const { enqueueWriteAndWait, startWorker } = require("./queue");
 const { createFridayForward } = require("./fridayForward");
 const { createFridayShadow } = require("./fridayShadow");
@@ -193,6 +193,25 @@ async function findOrderRows(uid) {
   return (data.items_page_by_column_values?.items || []).map((item) => ({
     itemId: String(item.id), name: item.name,
     ...Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, item.column_values.find((c) => c.id === id)?.text || ""])),
+  }));
+}
+
+// ─── Every claim on a phone number, for bills in the app (bills.js, which also checks the birth date). Read only. ───
+
+async function findBillRows(phone) {
+  const { phone: phoneCol, ...fields } = CLAIM_COLUMNS;
+  const digits = phone.replace(/\D/g, "");
+  const data = await mondayQuery(
+    `query ($board: ID!, $col: String!, $phones: [String]!, $ids: [String!]) {
+      items_page_by_column_values(board_id: $board, limit: 100, columns: [{column_id: $col, column_values: $phones}]) {
+        items { id name group { id } column_values(ids: $ids) { id text } }
+      }
+    }`,
+    { board: CLAIMS_BOARD_ID, col: phoneCol, phones: [digits, `1${digits}`], ids: Object.values(fields) }
+  );
+  return (data.items_page_by_column_values?.items || []).map((item) => ({
+    itemId: String(item.id), name: item.name, group: item.group?.id || "",
+    ...Object.fromEntries(Object.entries(fields).map(([k, id]) => [k, item.column_values.find((c) => c.id === id)?.text || ""])),
   }));
 }
 
@@ -663,6 +682,7 @@ module.exports = {
   findPatientByPhone,
   findPatientsByPhone,
   findOrderRows,
+  findBillRows,
   findPatientByUid,
   getPatientData,
   appendHelpMessage,

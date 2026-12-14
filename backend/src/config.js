@@ -88,6 +88,14 @@ const ORDER_COLUMNS = {
 // "Patient Help Message": the reorder form and the app both write it (monday.js appendHelpMessage).
 const HELP_MESSAGE_COLUMN = "long_text_mm3xnb6k";
 
+// Secondary Claims board, read for bills in the app (bills.js). coins-form-payment writes the payment columns.
+const CLAIMS_BOARD_ID = "18413019028";
+const CLAIM_COLUMNS = {
+  dob: "text_mkp3y5ax", phone: "phone_mm1znnww", dos: "date_mkwr7spz", payor: "color_mm3a93ek",
+  token: "text_mm3q55qh", link: "text_mm3qag2c",
+  paidAmount: "numeric_mm3q2vpb", paidDate: "date_mm3qxwjs", chargeId: "text_mm3qsjdf", planStatus: "text_mm9k1aq2",
+};
+
 // Auth configuration
 const AUTH = {
   TOKEN_BYTES: 32,                    // 32 bytes = 64 hex chars
@@ -104,4 +112,4 @@ const GROUPS = {
   NOT_ACTIVE: "group_mkp19fyp",
 };
 
-module.exports = { SUBSCRIPTION_BOARD_ID, HELP_MESSAGE_COLUMN, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS, AUTH, GROUPS };
+module.exports = { CLAIMS_BOARD_ID, CLAIM_COLUMNS, SUBSCRIPTION_BOARD_ID, HELP_MESSAGE_COLUMN, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS, AUTH, GROUPS };

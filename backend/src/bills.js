@@ -61,8 +61,12 @@ function planProgress(text) {
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Checkout may only ever open Stripe. */
-const isStripeUrl = (url) => { try { const u = new URL(url); return u.protocol === "https:" && (u.hostname === "stripe.com" || u.hostname.endsWith(".stripe.com")); } catch { return false; } };
+/**
+ * Checkout may only ever open Stripe: its own addresses, or pay.medicallymodern.com, our Stripe account's custom checkout
+ * domain (a CNAME to hosted-checkout.stripecdn.com, checked 2026-12-14). Exactly that host, not the rest of our domain.
+ */
+const STRIPE_CUSTOM_DOMAIN = "pay.medicallymodern.com";
+const isStripeUrl = (url) => { try { const u = new URL(url); return u.protocol === "https:" && (u.hostname === STRIPE_CUSTOM_DOMAIN || u.hostname === "stripe.com" || u.hostname.endsWith(".stripe.com")); } catch { return false; } };
 /** The patient's own page: statement, receipt PDF. */
 const isOurPage = (url) => { try { const u = new URL(url); return u.protocol === "https:" && (u.hostname === "invoice.medicallymodern.com" || (u.hostname === "medically-modern.github.io" && u.pathname.startsWith("/coins-form-payment"))); } catch { return false; } };
 
@@ -138,7 +142,9 @@ function createBills({ getPatient, findBillRows, secret, env = process.env, fetc
     if (!isOwed(row)) return { status: 409, error: "This bill can't be paid in the app right now. Please call us." };
     const res = await call("/api/create-checkout-session", { method: "POST", jwt: await open(row, ip), ip, timeoutMs: 25_000 });
     if (res.status === 200 && isStripeUrl(res.data.checkoutUrl)) return { status: 200, url: res.data.checkoutUrl };
-    log(`[bills] checkout for item ${row.itemId} refused: ${res.status}`);
+    // The host only: the rest of a checkout address is the patient's.
+  const host = (() => { try { return new URL(res.data.checkoutUrl).hostname; } catch { return "none"; } })();
+  log(`[bills] checkout for item ${row.itemId} refused: ${res.status}, host ${host}`);
     if ([400, 409].includes(res.status) && res.data.error) return { status: 409, error: res.data.error };
     return { status: 503, error: "We couldn't open the payment page. Nothing was charged. Please try again." };
   }

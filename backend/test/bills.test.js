@@ -105,7 +105,9 @@ test("paying sends no amount, and only ever opens Stripe", async () => {
   let s = setup(); const [b] = await s.api.list("u");
   assert.deepEqual(await s.api.pay("u", b.id), { status: 200, url: "https://checkout.stripe.com/c/pay/x" });
   assert.equal(s.checkouts()[0].body, undefined);
-  for (const checkoutUrl of ["https://evil.example/stripe.com", "http://checkout.stripe.com/x", "https://notstripe.com", undefined]) {
+  s = setup({ checkout: { checkoutUrl: "https://pay.medicallymodern.com/c/pay/cs_live_x" } }); // our account's checkout domain
+  assert.equal((await s.api.pay("u", b.id)).url, "https://pay.medicallymodern.com/c/pay/cs_live_x");
+  for (const checkoutUrl of ["https://medicallymodern.com/x", "https://pay.medicallymodern.com.evil.example/", "https://evil.example/stripe.com", "http://checkout.stripe.com/x", "https://notstripe.com", undefined]) {
     s = setup({ checkout: { checkoutUrl } }); const r = await s.api.pay("u", b.id);
     assert.equal(r.status, 503); assert.equal(r.url, undefined);
   }

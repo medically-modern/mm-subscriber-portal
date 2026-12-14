@@ -32,8 +32,11 @@ const reviewOrder = () => ({
 });
 
 const reviewBills = () => [
-  { id: "review-bill", state: "due", dos: day(-40), insurer: "Aetna", total: 58, paidSoFar: 0, deductible: 0,
+  { id: "review-bill", state: "due", dos: day(-40), insurer: "Aetna", total: 58, plan: null, deductible: 0,
     lines: [{ name: "CGM sensors", insurancePaid: 522, patientOwes: 58 }, { name: "Infusion sets", insurancePaid: 310, patientOwes: 0 }] },
+  { id: "review-plan", state: "plan", dos: day(-75), insurer: "Aetna", total: 120, deductible: 0,
+    plan: { paid: 1, payments: 3, paidAmount: 40, total: 120, nextAmount: 40, nextDate: day(9), pastDue: false },
+    lines: [{ name: "CGM sensors", insurancePaid: 480, patientOwes: 120 }] },
   { id: "review-paid", state: "paid", dos: day(-130), total: 44.75, paidDate: day(-98), receiptLink: "" },
 ];
 

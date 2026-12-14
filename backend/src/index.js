@@ -410,6 +410,7 @@ function billRoute(what, run) {
 
 app.get("/api/bills", apiLimiter, requireAuth, reviewRoutes, billRoute("list", async (req) => ({ enabled: bills.enabled(), bills: await bills.list(req.uid, req.ip) })));
 app.post("/api/bills/:id/pay", apiLimiter, requireAuth, reviewRoutes, billRoute("pay", (req) => bills.pay(req.uid, req.params.id, req.ip)));
+app.post("/api/bills/:id/plan-request", apiLimiter, requireAuth, reviewRoutes, billRoute("plan request", (req) => bills.requestPlan(req.uid, req.params.id, req.body, req.ip)));
 app.post("/api/bills/:id/question", apiLimiter, requireAuth, reviewRoutes, billRoute("question", (req) => bills.ask(req.uid, req.params.id, req.body?.message, req.ip)));
 
 // ─── Start server ───

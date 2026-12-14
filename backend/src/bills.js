@@ -7,8 +7,10 @@
 // WHOSE BILL: the Secondary Claims board has no patient id, so a claim is this patient's only when both its phone and its
 // birth date are theirs, the same pair that signs them in. A claim with no readable birth date is never shown.
 //
-// WHICH BILLS: only claims staff have sent a link for. Unpaid ones show only while the claim sits in a group where the
-// patient still owes (OWED_GROUPS), so one closed another way, or written off, never reappears as due.
+// WHICH BILLS: only ones the team has sent. A claim gets its pay link the moment it enters "Send Invoice", before anyone
+// bills the patient, so the link alone means nothing: the Send Invoice column must say Sent, Follow-up or Payment plan.
+// And only while it is still owed: in one of OWED_GROUPS with a status in OWED_STATUSES. One paid by cheque, written off
+// or under review says so in Secondary Status, often with no card payment recorded (checked on the live board, 2026-12-14).
 //
 // OFF unless BILLING_API_URL is set, and then only where appMayUse allows both the patient and the claim (appAccess.js).
 
@@ -17,6 +19,8 @@ const { appMayUse } = require("./appAccess");
 const { parseDob, sameDob, usPhone } = require("./loginCode");
 
 const OWED_GROUPS = new Set(["group_mm3ba7x1", "group_mkwta260"]); // Send Invoice, Patient Responsibility Outstanding
+const BILLED = new Set(["sent", "follow-up", "payment plan"]); // the Send Invoice column
+const OWED_STATUSES = new Set(["submit", "outstanding", "sent to patient", "late"]); // Secondary Status
 const MAX_OPEN = 6, MAX_PAID = 12;
 const FAILED = "We couldn't load your bills just now. Please try again in a few minutes, or use the link in our text.";
 
@@ -30,10 +34,32 @@ function friendlyInsurer(raw) {
   return INSURERS[raw.trim().toLowerCase()] || raw.replace(/\s*(Commercial|Medicare|Medicaid|Low-Cost|\(JLJ\))\s*/gi, " ").replace(/\s*A&B\s*/g, " ").trim() || raw;
 }
 
+const lower = (s) => String(s || "").trim().toLowerCase();
+const isOwed = (row) => OWED_GROUPS.has(row.group) && BILLED.has(lower(row.sendInvoice)) && OWED_STATUSES.has(lower(row.status));
+
 /** On a plan: the service wrote a Plan Status that isn't a refusal. Its text is for staff and never sent to the app. */
 const onPlan = (row) => Boolean(row.planStatus.trim()) && !/^payment plan not created/i.test(row.planStatus.trim());
 /** The payment service's rule: any payment is the whole balance, except on a plan, where only the charge id ends it. */
 const isPaid = (row) => (onPlan(row) ? Boolean(row.chargeId) : Boolean(row.chargeId) || num(row.paidAmount) > 0);
+
+/**
+ * Where a plan stands, from the line coins-form-payment writes after every payment (paymentPlan/rules.js statusLine):
+ * "Payment plan: 1 of 3 paid ($20.00 of $58.00) · next $19.00 due Jan 14, 2027 · 1 PAST DUE · https://…". null when it
+ * says anything else (a plan Stripe hasn't finished setting up).
+ */
+function planProgress(text) {
+  const head = /^Payment plan: (\d+) of (\d+) paid \(\$([\d.]+) of \$([\d.]+)\)/.exec(String(text || "").trim());
+  if (!head) return null;
+  const next = /· next \$([\d.]+)(?: due ([A-Z][a-z]{2} \d{1,2}, \d{4}))?/.exec(text);
+  const day = next?.[2] ? new Date(`${next[2]} 12:00:00 UTC`) : null;
+  return {
+    paid: Number(head[1]), payments: Number(head[2]), paidAmount: Number(head[3]), total: Number(head[4]),
+    nextAmount: next ? Number(next[1]) : 0, nextDate: day && !Number.isNaN(day.getTime()) ? day.toISOString().slice(0, 10) : "",
+    pastDue: / PAST DUE/.test(text),
+  };
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Checkout may only ever open Stripe. */
 const isStripeUrl = (url) => { try { const u = new URL(url); return u.protocol === "https:" && (u.hostname === "stripe.com" || u.hostname.endsWith(".stripe.com")); } catch { return false; } };
@@ -42,7 +68,8 @@ const isOurPage = (url) => { try { const u = new URL(url); return u.protocol ===
 
 /**
  * getPatient(uid): {name, phone, dob} from the Subscription row. findBillRows(phone): Secondary Claims rows on that
- * number as {itemId, name, dob, group, token, link, dos, payor, paidAmount, paidDate, chargeId, planStatus}.
+ * number as {itemId, name, dob, group, token, link, dos, payor, sendInvoice,
+ * status, paidAmount, paidDate, chargeId, planStatus}.
  */
 function createBills({ getPatient, findBillRows, secret, env = process.env, fetchImpl = (...a) => fetch(...a), log = console.log }) {
   const base = () => String(env.BILLING_API_URL || "").trim().replace(/\/+$/, "");
@@ -81,14 +108,14 @@ function createBills({ getPatient, findBillRows, secret, env = process.env, fetc
 
   async function list(uid, ip) {
     const rows = (await myRows(uid)).sort(newest);
-    const due = await Promise.all(rows.filter((r) => !isPaid(r) && OWED_GROUPS.has(r.group)).slice(0, MAX_OPEN).map(async (row) => {
+    const due = await Promise.all(rows.filter((r) => !isPaid(r) && isOwed(r)).slice(0, MAX_OPEN).map(async (row) => {
       const me = await call("/api/me", { jwt: await open(row, ip), ip });
       if (me.status !== 200) throw new Error(`billing /api/me answered ${me.status}`);
       const d = me.data;
       if (d.isPaid || !(d.totalPatientOwes > 0)) return null; // paid a moment ago, or nothing owed
       return {
         id: idOf(row), state: onPlan(row) ? "plan" : "due", dos: isDate(d.dos) ? d.dos : "", insurer: friendlyInsurer(d.primaryPayor),
-        total: d.totalPatientOwes, paidSoFar: onPlan(row) ? d.paidAmount || 0 : 0,
+        total: d.totalPatientOwes, plan: onPlan(row) ? planProgress(row.planStatus) : null,
         // As on the page: insurance's part of a line is secondaryPaidLine.
         lines: (d.lineItems || []).map((l) => ({ name: l.name, insurancePaid: l.secondaryPaidLine || 0, patientOwes: l.patientOwes || 0 })),
         deductible: (d.lineItems || []).reduce((n, l) => n + (l.deductibleAmount || 0), 0),
@@ -108,7 +135,7 @@ function createBills({ getPatient, findBillRows, secret, env = process.env, fetc
     const row = await find(uid, id);
     if (!row) return { status: 404, error: "We can't find that bill. Please call us." };
     if (isPaid(row)) return { status: 409, error: "This balance has already been paid." };
-    if (!OWED_GROUPS.has(row.group)) return { status: 409, error: "This bill can't be paid in the app right now. Please call us." };
+    if (!isOwed(row)) return { status: 409, error: "This bill can't be paid in the app right now. Please call us." };
     const res = await call("/api/create-checkout-session", { method: "POST", jwt: await open(row, ip), ip, timeoutMs: 25_000 });
     if (res.status === 200 && isStripeUrl(res.data.checkoutUrl)) return { status: 200, url: res.data.checkoutUrl };
     log(`[bills] checkout for item ${row.itemId} refused: ${res.status}`);
@@ -126,7 +153,21 @@ function createBills({ getPatient, findBillRows, secret, env = process.env, fetc
     return res.status === 200 ? { status: 200, success: true } : { status: 503, error: "We couldn't send that. Please try again." };
   }
 
-  return { enabled, list, pay, ask };
+  /**
+   * "Pay over time". Staff decide on plans and set them up (Send Invoice → Payment plan); this only asks, with the two
+   * things they need to fill in: how many payments, and the patient's own email, which Stripe requires.
+   */
+  async function requestPlan(uid, id, body, ip) {
+    const payments = Number(body?.payments), email = String(body?.email || "").trim().slice(0, 120);
+    if (!Number.isInteger(payments) || payments < 2 || payments > 12) return { status: 400, error: "Choose how many payments you'd like." };
+    if (!EMAIL.test(email)) return { status: 400, error: "Enter your email address. Payment reminders go there." };
+    const row = await find(uid, id);
+    if (!row) return { status: 404, error: "We can't find that bill. Please call us." };
+    if (isPaid(row) || !isOwed(row) || onPlan(row)) return { status: 409, error: "This bill can't be put on a payment plan. Please call us." };
+    return ask(uid, id, `PAYMENT PLAN REQUEST from the app: ${payments} monthly payments. Email for the plan: ${email}`, ip);
+  }
+
+  return { enabled, list, pay, ask, requestPlan };
 }
 
-module.exports = { createBills, friendlyInsurer, isStripeUrl, isOurPage, onPlan, isPaid, OWED_GROUPS, FAILED };
+module.exports = { createBills, planProgress, isOwed, friendlyInsurer, isStripeUrl, isOurPage, onPlan, isPaid, OWED_GROUPS, FAILED };

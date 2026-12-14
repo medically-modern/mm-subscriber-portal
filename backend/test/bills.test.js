@@ -1,11 +1,11 @@
 // Bills in the app (src/bills.js) against a stand-in for coins-form-payment. Nothing here can reach Stripe.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createBills, friendlyInsurer, isStripeUrl, isOurPage } = require("../src/bills");
+const { createBills, planProgress, friendlyInsurer, isStripeUrl, isOurPage } = require("../src/bills");
 
 const tok = (c) => c.repeat(64);
 const PATIENT = { name: "[TEST] One", phone: "12125550142", dob: "1/2/1980" };
-const ROW = { itemId: "1", name: "[TEST] One", dob: "01/02/1980", group: "group_mm3ba7x1", token: tok("a"), link: `https://invoice.medicallymodern.com?token=${tok("a")}`, dos: "2026-11-01", payor: "Aetna Commercial", paidAmount: "", paidDate: "", chargeId: "", planStatus: "" };
+const ROW = { itemId: "1", name: "[TEST] One", dob: "01/02/1980", group: "group_mkwta260", token: tok("a"), link: `https://invoice.medicallymodern.com?token=${tok("a")}`, dos: "2026-11-01", payor: "Aetna Commercial", sendInvoice: "Sent", status: "Outstanding", paidAmount: "", paidDate: "", chargeId: "", planStatus: "" };
 const ME = { dos: "2026-11-01", primaryPayor: "Aetna Commercial", totalPatientOwes: 58, isPaid: false, paidAmount: 0, lineItems: [{ name: "CGM", secondaryPaidLine: 522, patientOwes: 58, deductibleAmount: 10 }] };
 
 function setup({ patient = PATIENT, rows = [ROW], env = { BILLING_API_URL: "http://pay" }, me = ME, itemId, checkout = { checkoutUrl: "https://checkout.stripe.com/c/pay/x" }, checkoutStatus = 200 } = {}) {
@@ -35,7 +35,7 @@ test("off without BILLING_API_URL; and only [TEST] patients and claims until the
 
 test("a bill due, in the payment service's own numbers, with no Monday id", async () => {
   const [b] = await setup().api.list("u", "9.9.9.9");
-  assert.deepEqual({ ...b, id: "" }, { id: "", state: "due", dos: "2026-11-01", insurer: "Aetna", total: 58, paidSoFar: 0, deductible: 10, lines: [{ name: "CGM", insurancePaid: 522, patientOwes: 58 }] });
+  assert.deepEqual({ ...b, id: "" }, { id: "", state: "due", dos: "2026-11-01", insurer: "Aetna", total: 58, plan: null, deductible: 10, lines: [{ name: "CGM", insurancePaid: 522, patientOwes: 58 }] });
 });
 
 test("someone else on the same phone: their bill is never shown or payable", async () => {
@@ -48,9 +48,18 @@ test("someone else on the same phone: their bill is never shown or payable", asy
   assert.deepEqual(await setup({ patient: { ...PATIENT, dob: "" } }).api.list("u"), []);
 });
 
-test("closed, written off and never-invoiced claims are not due", async () => {
-  for (const o of [{ group: "group_mkxsng4r" }, { group: "group_mkp19fyp" }, { group: "group_mm2mhysd" }, { token: "" }]) {
-    const s = setup({ rows: [{ ...ROW, ...o }] }); assert.deepEqual(await s.api.list("u"), []);
+test("only bills the team has sent and that are still owed: as on the live board", async () => {
+  const s = (o) => setup({ rows: [{ ...ROW, ...o }] });
+  // Owed: sent, chased, or on a plan.
+  for (const sendInvoice of ["Sent", "Follow-up"]) assert.equal((await s({ sendInvoice }).api.list("u")).length, 1, sendInvoice);
+  const [b] = await setup().api.list("u");
+  for (const o of [
+    { group: "group_mm3ba7x1", sendInvoice: "", status: "Submit" },        // has a link, not billed yet
+    { status: "Paid" }, { status: "Bad Debt" }, { status: "Review" },       // paid by cheque, written off, under review
+    { group: "group_mkxsng4r", status: "Paid" }, { group: "group_mkp19fyp" }, { group: "group_mm2mhysd" }, { token: "" },
+  ]) {
+    const x = s(o); assert.deepEqual(await x.api.list("u"), [], JSON.stringify(o));
+    assert.ok((await x.api.pay("u", b.id)).status >= 400); assert.equal(x.checkouts().length, 0);
   }
   assert.deepEqual(await setup({ me: { ...ME, totalPatientOwes: 0 } }).api.list("u"), []);
   assert.deepEqual(await setup({ me: { ...ME, isPaid: true } }).api.list("u"), []);
@@ -63,11 +72,33 @@ test("paid bills are history with the patient's own receipt page, and can't be p
   assert.equal((await s.api.pay("u", b.id)).status, 409); assert.equal(s.checkouts().length, 0);
 });
 
-test("a payment plan: a first installment is not 'paid', and a refused plan is an ordinary bill", async () => {
-  const s = setup({ rows: [{ ...ROW, planStatus: "Plan: 1 of 3 paid", paidAmount: "20" }], me: { ...ME, paidAmount: 20 } });
-  const [b] = await s.api.list("u"); assert.equal(b.state, "plan"); assert.equal(b.paidSoFar, 20);
-  assert.ok(!JSON.stringify(b).includes("1 of 3"));
-  assert.equal((await setup({ rows: [{ ...ROW, planStatus: "Payment plan not created: no email" }] }).api.list("u"))[0].state, "due");
+const PLAN = "Payment plan: 1 of 3 paid ($20.00 of $58.00) · next $19.00 due Jan 14, 2027 · https://invoice.stripe.com/i/x";
+
+test("a payment plan: where it stands, and a first installment is not 'paid'", async () => {
+  const s = setup({ rows: [{ ...ROW, sendInvoice: "Payment plan", planStatus: PLAN, paidAmount: "20" }], me: { ...ME, paidAmount: 20 }, checkout: { checkoutUrl: "https://invoice.stripe.com/i/x", paymentPlan: true } });
+  const [b] = await s.api.list("u");
+  assert.equal(b.state, "plan");
+  assert.deepEqual(b.plan, { paid: 1, payments: 3, paidAmount: 20, total: 58, nextAmount: 19, nextDate: "2027-01-14", pastDue: false });
+  assert.ok(!JSON.stringify(b).includes("stripe.com"), "the staff line itself is never sent");
+  assert.equal((await s.api.pay("u", b.id)).url, "https://invoice.stripe.com/i/x");
+  assert.equal(planProgress(PLAN.replace(" · https", " · 1 PAST DUE · https")).pastDue, true);
+  assert.equal(planProgress("Payment plan started in Stripe but not finished (invoice in_1): x"), null);
+});
+
+test("a plan paid in full is history; a refused plan is an ordinary bill", async () => {
+  let s = setup({ rows: [{ ...ROW, sendInvoice: "Payment plan", planStatus: "Payment plan PAID IN FULL: $58.00 in 3 payments", paidAmount: "58", chargeId: "in_1", status: "Review" }] });
+  assert.equal((await s.api.list("u"))[0].state, "paid");
+  s = setup({ rows: [{ ...ROW, sendInvoice: "Payment plan", planStatus: "Payment plan not created: Add the patient's email" }] });
+  const [b] = await s.api.list("u"); assert.equal(b.state, "due"); assert.ok(!JSON.stringify(b).includes("not created"));
+});
+
+test("asking to pay over time tells staff the count and email, and makes no plan itself", async () => {
+  const s = setup(); const [b] = await s.api.list("u");
+  assert.equal((await s.api.requestPlan("u", b.id, { payments: 3, email: "a@example.com" })).status, 200);
+  assert.equal(JSON.parse(s.calls.at(-1).body).message, "PAYMENT PLAN REQUEST from the app: 3 monthly payments. Email for the plan: a@example.com");
+  for (const bad of [{ payments: 1, email: "a@example.com" }, { payments: 2.5, email: "a@example.com" }, { payments: 3, email: "nope" }]) assert.equal((await s.api.requestPlan("u", b.id, bad)).status, 400);
+  const on = setup({ rows: [{ ...ROW, sendInvoice: "Payment plan", planStatus: PLAN }] });
+  assert.equal((await on.api.requestPlan("u", b.id, { payments: 3, email: "a@example.com" })).status, 409);
 });
 
 test("paying sends no amount, and only ever opens Stripe", async () => {

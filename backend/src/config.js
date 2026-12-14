@@ -92,6 +92,7 @@ const HELP_MESSAGE_COLUMN = "long_text_mm3xnb6k";
 const CLAIMS_BOARD_ID = "18413019028";
 const CLAIM_COLUMNS = {
   dob: "text_mkp3y5ax", phone: "phone_mm1znnww", dos: "date_mkwr7spz", payor: "color_mm3a93ek",
+  sendInvoice: "color_mm3x6qe6", status: "color_mm3a5yak",
   token: "text_mm3q55qh", link: "text_mm3qag2c",
   paidAmount: "numeric_mm3q2vpb", paidDate: "date_mm3qxwjs", chargeId: "text_mm3qsjdf", planStatus: "text_mm9k1aq2",
 };

@@ -69,6 +69,18 @@ async function requestMagicLink(phone) {
   return { success: true, message: "If this number is in our system, you'll receive a login link shortly." };
 }
 
+// ─── Issue a session (shared by the magic link and the app's sign-in code) ───
+
+function issueSession(uid) {
+  const jti = crypto.randomUUID();
+  const token = jwt.sign(
+    { uid, jti },
+    JWT_SECRET,
+    { expiresIn: AUTH.JWT_EXPIRY, issuer: "medically-modern-portal" }
+  );
+  return { jwt: token, jti };
+}
+
 // ─── Verify magic link token → issue JWT session ───
 
 async function verifyMagicLink(token) {
@@ -86,12 +98,7 @@ async function verifyMagicLink(token) {
   await deleteAuthToken(token);
 
   // Generate JWT
-  const jti = crypto.randomUUID();
-  const jwtToken = jwt.sign(
-    { uid, jti },
-    JWT_SECRET,
-    { expiresIn: AUTH.JWT_EXPIRY, issuer: "medically-modern-portal" }
-  );
+  const { jwt: jwtToken, jti } = issueSession(uid);
 
   console.log(`[auth] Session created for UID ${uid} (jti: ${jti})`);
 
@@ -158,4 +165,4 @@ const COOKIE_OPTIONS = {
   path: "/",
 };
 
-module.exports = { requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS };
+module.exports = { issueSession, requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS };

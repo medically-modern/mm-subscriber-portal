@@ -4,8 +4,8 @@ const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const { RedisStore } = require("rate-limit-redis");
 const cookieParser = require("cookie-parser");
-const { requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS } = require("./auth");
-const { getPatientData, createPatientRequest, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
+const { issueSession, requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS } = require("./auth");
+const { findPatientsByPhone, getPatientData, createPatientRequest, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
 const { queueHealthCheck } = require("./queue");
 const { redis, getCachedPatientData, cachePatientData, invalidatePatientCache, healthCheck } = require("./redis");
 const { alertNow, onceEvery, safeError, missingSettings, installCrashAlerts } = require("./alertWatch");
@@ -13,6 +13,15 @@ const { alertNow, onceEvery, safeError, missingSettings, installCrashAlerts } = 
 // A crash pushes one alert with its error, then exits 1 as before (alertWatch.js).
 installCrashAlerts();
 const alertOncePerHour = onceEvery();
+
+// Sign-in for the patient iPhone app: a texted code plus date of birth (loginCode.js).
+const { createLoginCode } = require("./loginCode");
+const { reviewRoutes } = require("./reviewAccount");
+const { sendSMS } = require("./sms");
+const loginCode = createLoginCode({
+  redis, findPatients: findPatientsByPhone, sendSMS, issueSession: (uid) => issueSession(uid).jwt,
+  alert: alertNow, alertOnce: onceEvery(), safeError, secret: () => process.env.JWT_SECRET,
+});
 
 /* A patient's change (profile, note, pause, request) that failed: they saw an error and may or may not try again.
    Once per route an hour; the route only, never the patient. */
@@ -132,6 +141,31 @@ app.get("/auth/verify/:token", async (req, res) => {
   }
 });
 
+// POST /auth/request-code — Text the iPhone app's 6-digit sign-in code
+app.post("/auth/request-code", authLimiter, async (req, res) => {
+  try {
+    const result = await loginCode.requestCode(req.body?.phone);
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ message: result.message });
+  } catch (err) {
+    console.error("[auth] Error requesting sign-in code:", safeError(err));
+    res.status(500).json({ error: "Something went wrong. Please try again." });
+  }
+});
+
+// POST /auth/verify-code — Code + date of birth → session token for the app (Authorization header, no cookie)
+app.post("/auth/verify-code", authLimiter, async (req, res) => {
+  try {
+    const { phone, code, dob } = req.body || {};
+    const result = await loginCode.verifyCode(phone, code, dob);
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ token: result.token });
+  } catch (err) {
+    console.error("[auth] Error verifying sign-in code:", safeError(err));
+    res.status(500).json({ error: "Something went wrong. Please try again." });
+  }
+});
+
 // POST /auth/logout — Blacklist session, clear cookie
 app.post("/auth/logout", requireAuth, async (req, res) => {
   try {
@@ -161,7 +195,7 @@ app.get("/auth/check", requireAuth, (req, res) => {
 // ═══════════════════════════════════════════════════════
 
 // GET /api/me — Full patient profile + subscription data
-app.get("/api/me", apiLimiter, requireAuth, async (req, res) => {
+app.get("/api/me", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
   try {
     // Try cache first
     let data = await getCachedPatientData(req.uid);
@@ -184,7 +218,7 @@ app.get("/api/me", apiLimiter, requireAuth, async (req, res) => {
 });
 
 // POST /api/me/refresh — Force cache refresh
-app.post("/api/me/refresh", apiLimiter, requireAuth, async (req, res) => {
+app.post("/api/me/refresh", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
   try {
     await invalidatePatientCache(req.uid);
     const data = await getPatientData(req.uid);
@@ -202,7 +236,7 @@ app.post("/api/me/refresh", apiLimiter, requireAuth, async (req, res) => {
 });
 
 // POST /api/me/update — Update patient fields in Monday
-app.post("/api/me/update", apiLimiter, requireAuth, async (req, res) => {
+app.post("/api/me/update", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
   try {
     const updates = req.body;
     if (!updates || Object.keys(updates).length === 0) {
@@ -234,7 +268,7 @@ app.post("/api/me/update", apiLimiter, requireAuth, async (req, res) => {
 });
 
 // POST /api/me/note — Append note to Patient Portal Notes column
-app.post("/api/me/note", apiLimiter, requireAuth, async (req, res) => {
+app.post("/api/me/note", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
   try {
     const { note } = req.body;
     if (!note || !note.trim()) {
@@ -250,7 +284,7 @@ app.post("/api/me/note", apiLimiter, requireAuth, async (req, res) => {
 });
 
 // POST /api/me/pause — Pause subscription (flip status + append note)
-app.post("/api/me/pause", apiLimiter, requireAuth, async (req, res) => {
+app.post("/api/me/pause", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
   try {
     const { reason } = req.body;
     if (!reason || !reason.trim()) {
@@ -267,11 +301,11 @@ app.post("/api/me/pause", apiLimiter, requireAuth, async (req, res) => {
 });
 
 // POST /api/me/request — Submit a patient request (creates Monday subitem)
-app.post("/api/me/request", apiLimiter, requireAuth, async (req, res) => {
+app.post("/api/me/request", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
   try {
     const { type, details } = req.body;
 
-    const allowedTypes = ["pause", "resume", "change_subscription", "update_info", "question"];
+    const allowedTypes = ["pause", "resume", "change_subscription", "update_info", "question", "delete_account"];
     if (!type || !allowedTypes.includes(type)) {
       return res.status(400).json({ error: "Invalid request type" });
     }
@@ -291,6 +325,7 @@ app.post("/api/me/request", apiLimiter, requireAuth, async (req, res) => {
       change_subscription: "Change Subscription",
       update_info: "Update Information",
       question: "Patient Question",
+      delete_account: "Delete App Account", // Apple 5.1.1(v): the app offers deletion; the team handles what the law lets us delete
     };
 
     await createPatientRequest(data.itemId, typeLabels[type], details);

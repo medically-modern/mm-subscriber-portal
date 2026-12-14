@@ -62,6 +62,22 @@ The kinds below were added on 2026-12-07 (§5.134 step 4, "fill the silences"). 
 - **Escalate when:** it repeats the next hour.
 - **Claude Code:** "Read the last login-text-not-sent alert for mm-patient-portal (ntfy skill) and find RingCentral's answer in its Railway logs."
 
+## login-code-not-sent
+- **What it means:** a patient asked the iPhone app for a sign-in code and it was not sent: Monday could not be read, or RingCentral refused the text. The patient is told it is on its way (by design: the app never reveals whether a phone is known). Once an hour.
+- **Impact:** that patient cannot sign in to the app; if RingCentral or Monday is down, no patient can.
+- **Is it us?** RingCentral 401/403 = its sign-in (`RC_*`); 5xx = RingCentral or Monday. The error is in the alert.
+- **Do:** fix the sign-in or wait out the outage; the patient can request a new code.
+- **Escalate when:** it repeats the next hour.
+- **Claude Code:** "Read the last login-code-not-sent alert for mm-patient-portal (ntfy skill) and find the [login-code] error in its Railway logs."
+
+## login-dob-unreadable
+- **What it means:** a patient entered a correct sign-in code, no row on that phone matched the birth date, and a row's DOB on Monday is blank or not a date we can read. Once per item an hour.
+- **Impact:** that patient probably cannot sign in to the app until the date is fixed.
+- **Is it us?** It is the data: the DOB column of the Subscription item in the alert.
+- **Do:** a person enters the birth date on that item as MM/DD/YYYY; the patient tries again.
+- **Escalate when:** many items in a day (a date format `parseDob` in `loginCode.js` should learn).
+- **Claude Code:** "Read the last login-dob-unreadable alerts for mm-patient-portal and say how many items are affected (item ids only, never the dates)."
+
 ## monday-write-dead
 - **What it means:** a queued Monday write (`monday-writes`) failed every retry. Its caller had stopped waiting after 15 s and told the patient it was saved ("processing in background"). Once per column and item an hour.
 - **Impact:** a change the patient saved (the column in the alert) is not on their Subscription row.

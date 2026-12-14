@@ -151,6 +151,33 @@ async function findPatientByPhone(phone) {
   };
 }
 
+// ─── Every row on a phone number, for the app's sign-in (loginCode.js) ───
+// Unlike findPatientByPhone this never picks one: a number can belong to a whole family.
+
+async function findPatientsByPhone(phone) {
+  const digits = phone.replace(/\D/g, "");
+  const safeBoard = validateNumericId(SUBSCRIPTION_BOARD_ID, "board ID");
+  const phoneCol = validateColumnId(COLUMNS.PHONE);
+  const uidCol = validateColumnId(COLUMNS.PATIENT_UID);
+  const dobCol = validateColumnId(COLUMNS.DOB);
+  const statusCol = validateColumnId(COLUMNS.STATUS);
+
+  const data = await mondayQuery(`{
+    items_page_by_column_values(
+      board_id: ${safeBoard},
+      limit: 100,
+      columns: [{column_id: "${phoneCol}", column_values: ["${digits}", "1${digits}"]}]
+    ) {
+      items { id name column_values(ids: ["${uidCol}", "${dobCol}", "${statusCol}"]) { id text } }
+    }
+  }`);
+
+  const text = (item, id) => item.column_values.find((c) => c.id === id)?.text || "";
+  return (data.items_page_by_column_values?.items || []).map((item) => ({
+    itemId: item.id, name: item.name, uid: text(item, uidCol) || null, dob: text(item, dobCol), status: text(item, statusCol),
+  }));
+}
+
 // ─── Find patient by UID on subscription board ───
 
 async function findPatientByUid(uid) {
@@ -257,35 +284,21 @@ async function getPatientData(uid) {
 
 // ─── Create subitem for patient request ───
 
+// What the patient typed goes in as GraphQL variables, never inside the query text: escaping only the quotes let a
+// message with a backslash before a quote end the string and add its own mutation.
 async function createPatientRequest(parentItemId, requestType, details) {
-  const safeParent = validateNumericId(parentItemId, "parent item ID");
-  const safeName = `[Portal] ${requestType}`.replace(/"/g, '\\"');
-  const safeDetails = (details || "").replace(/"/g, '\\"');
-
-  const data = await mondayQuery(`
-    mutation {
-      create_subitem(
-        parent_item_id: ${safeParent},
-        item_name: "${safeName}",
-        column_values: "{}"
-      ) {
-        id name
-      }
-    }
-  `);
+  const data = await mondayQuery(
+    `mutation ($parent: ID!, $name: String!) { create_subitem(parent_item_id: $parent, item_name: $name, column_values: "{}") { id name } }`,
+    { parent: validateNumericId(parentItemId, "parent item ID"), name: `[Portal] ${requestType}` }
+  );
 
   if (data.create_subitem?.id) {
-    const subitemId = validateNumericId(data.create_subitem.id, "subitem ID");
-    await mondayQuery(`
-      mutation {
-        create_update(
-          item_id: ${subitemId},
-          body: "${safeDetails}"
-        ) {
-          id
-        }
-      }
-    `);
+    // An update's body is HTML.
+    const body = String(details || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
+    await mondayQuery(
+      `mutation ($item: ID!, $body: String!) { create_update(item_id: $item, body: $body) { id } }`,
+      { item: validateNumericId(data.create_subitem.id, "subitem ID"), body }
+    );
   }
 
   return data.create_subitem;
@@ -632,6 +645,7 @@ module.exports = {
   fridayShadow,
   mondayQuery,
   findPatientByPhone,
+  findPatientsByPhone,
   findPatientByUid,
   getPatientData,
   createPatientRequest,

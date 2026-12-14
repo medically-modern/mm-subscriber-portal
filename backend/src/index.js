@@ -5,7 +5,7 @@ const rateLimit = require("express-rate-limit");
 const { RedisStore } = require("rate-limit-redis");
 const cookieParser = require("cookie-parser");
 const { issueSession, requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS } = require("./auth");
-const { findPatientsByPhone, getPatientData, createPatientRequest, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
+const { findPatientsByPhone, findOrderRows, getPatientData, createPatientRequest, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
 const { queueHealthCheck } = require("./queue");
 const { redis, getCachedPatientData, cachePatientData, invalidatePatientCache, healthCheck } = require("./redis");
 const { alertNow, onceEvery, safeError, missingSettings, installCrashAlerts } = require("./alertWatch");
@@ -17,6 +17,8 @@ const alertOncePerHour = onceEvery();
 // Sign-in for the patient iPhone app: a texted code plus date of birth (loginCode.js).
 const { createLoginCode } = require("./loginCode");
 const { reviewRoutes } = require("./reviewAccount");
+const { createOrders, FAILED: ORDERS_FAILED } = require("./orders");
+const orders = createOrders({ findOrderRows, secret: () => process.env.JWT_SECRET });
 const { sendSMS } = require("./sms");
 const loginCode = createLoginCode({
   redis, findPatients: findPatientsByPhone, sendSMS, issueSession: (uid) => issueSession(uid).jwt,
@@ -338,6 +340,51 @@ app.post("/api/me/request", apiLimiter, requireAuth, reviewRoutes, async (req, r
     console.error("[api] Error creating patient request:", err.message);
     patientChangeFailed("request", err);
     res.status(500).json({ error: "Unable to submit your request. Please try again." });
+  }
+});
+
+// ═══════════════════════════════════════════════════════
+// ORDERS IN THE APP (orders.js): through reorder-patient-form. Off unless REORDER_API_URL is set.
+// ═══════════════════════════════════════════════════════
+
+function orderAnswerFailed(detail) {
+  if (!alertOncePerHour("app-order-answer")) return;
+  alertNow({
+    kind: "app-order-answer-failed", level: "warn", what: "an order answer from the app was not saved",
+    impact: "The patient saw an error; if they don't try again or use their texted link, the order is not confirmed. Others this hour are not alerted.",
+    check: "Railway logs for mm-patient-portal ([orders]) and reorder-patient-form ([api] Submit); GET /health on both",
+    detail,
+  });
+}
+
+app.get("/api/orders", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
+  try {
+    res.json({ orders: await orders.list(req.uid, req.ip) });
+  } catch (err) {
+    console.error("[orders] list failed:", safeError(err));
+    res.status(503).json({ error: ORDERS_FAILED });
+  }
+});
+
+app.get("/api/orders/:id/estimate", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
+  try {
+    res.json({ estimate: await orders.estimate(req.uid, req.params.id, parseInt(req.query.boxes, 10) || 0, req.ip) });
+  } catch (err) {
+    console.error("[orders] estimate failed:", safeError(err));
+    res.json({ estimate: null }); // as on the web form: no number rather than an error
+  }
+});
+
+app.post("/api/orders/:id/answer", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
+  try {
+    const { status, ...body } = await orders.answer(req.uid, req.params.id, req.body, req.ip);
+    res.status(status).json(body);
+    if (status >= 500) orderAnswerFailed(`Answered ${status}`);
+    else if (status === 200) await invalidatePatientCache(req.uid).catch(() => {});
+  } catch (err) {
+    console.error("[orders] answer failed:", safeError(err));
+    orderAnswerFailed(`Error: ${safeError(err)}`);
+    res.status(503).json({ error: ORDERS_FAILED });
   }
 });
 

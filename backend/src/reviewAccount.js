@@ -22,6 +22,15 @@ function reviewPatient() {
   };
 }
 
+const reviewOrder = () => ({
+  id: "review-order", state: "open", shipDate: day(18),
+  sensor: { name: "Dexcom G7", backordered: false },
+  sets: [{ slot: 1, name: "AutoSoft 90 6 mm 23\"", backordered: false, qty: 3 }],
+  cartridges: { name: "t:slim", backordered: false, qty: 3 },
+  maxBoxes: 3, address: "100 Example Street, Apt 4B, New York, NY 10001", insurance: "Aetna",
+  insuranceWarning: false, supplyDays: 90, changeLink: "",
+});
+
 /** {phone, code, dob} when the account is switched on, else null. */
 function reviewLogin(env = process.env) {
   const phone = String(env.REVIEW_LOGIN_PHONE || "").replace(/\D/g, "");
@@ -30,10 +39,16 @@ function reviewLogin(env = process.env) {
   return phone.length === 10 && /^\d{6}$/.test(code) && dob ? { phone, code, dob } : null;
 }
 
-/** Goes after requireAuth on every /api/me route: answers for the review account, passes everyone else on. */
+/** Goes after requireAuth on every /api/me and /api/orders route: answers for the review account, passes everyone else on. */
 function reviewRoutes(req, res, next) {
   if (req.uid !== REVIEW_UID) return next();
   if (!reviewLogin()) return res.status(401).json({ error: "Session expired" });
+  if (req.path === "/api/orders") return res.json({ orders: [reviewOrder()] });
+  if (req.path.startsWith("/api/orders/") && req.method === "GET") return res.json({ estimate: { text: "$58.00", note: "" } });
+  if (req.path.startsWith("/api/orders/")) {
+    const weeks = Math.min(Math.max(Number(req.body?.postponeWeeks) || 0, 0), 4);
+    return res.json({ answer: weeks ? "postponed" : "confirmed", shipDate: day(18 + weeks * 7), message: "Done." });
+  }
   if (req.method === "GET" || req.path === "/api/me/refresh") return res.json(reviewPatient());
   return res.json({ success: true, message: "Done." });
 }

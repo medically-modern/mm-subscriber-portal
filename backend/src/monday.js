@@ -1,4 +1,4 @@
-const { SUBSCRIPTION_BOARD_ID, COLUMNS, PATIENT_COLUMNS } = require("./config");
+const { SUBSCRIPTION_BOARD_ID, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS } = require("./config");
 const { enqueueWriteAndWait, startWorker } = require("./queue");
 const { createFridayForward } = require("./fridayForward");
 const { createFridayShadow } = require("./fridayShadow");
@@ -175,6 +175,24 @@ async function findPatientsByPhone(phone) {
   const text = (item, id) => item.column_values.find((c) => c.id === id)?.text || "";
   return (data.items_page_by_column_values?.items || []).map((item) => ({
     itemId: item.id, name: item.name, uid: text(item, uidCol) || null, dob: text(item, dobCol), status: text(item, statusCol),
+  }));
+}
+
+// ─── Every row of one patient, for orders in the app (orders.js). Read only. ───
+
+async function findOrderRows(uid) {
+  const ids = { status: COLUMNS.STATUS, nextOrder: COLUMNS.NEXT_ORDER, token: ORDER_COLUMNS.REORDER_TOKEN, link: ORDER_COLUMNS.REORDER_LINK, response: ORDER_COLUMNS.PATIENT_ORDER_RESPONSE };
+  const data = await mondayQuery(
+    `query ($board: ID!, $col: String!, $uid: String!, $ids: [String!]) {
+      items_page_by_column_values(board_id: $board, limit: 25, columns: [{column_id: $col, column_values: [$uid]}]) {
+        items { id name column_values(ids: $ids) { id text } }
+      }
+    }`,
+    { board: SUBSCRIPTION_BOARD_ID, col: COLUMNS.PATIENT_UID, uid, ids: Object.values(ids) }
+  );
+  return (data.items_page_by_column_values?.items || []).map((item) => ({
+    itemId: String(item.id), name: item.name,
+    ...Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, item.column_values.find((c) => c.id === id)?.text || ""])),
   }));
 }
 
@@ -646,6 +664,7 @@ module.exports = {
   mondayQuery,
   findPatientByPhone,
   findPatientsByPhone,
+  findOrderRows,
   findPatientByUid,
   getPatientData,
   createPatientRequest,

@@ -78,6 +78,13 @@ const COLUMNS = {
 // Column IDs to fetch for patient data (excludes internal/financial columns)
 const PATIENT_COLUMNS = Object.values(COLUMNS);
 
+// The reorder link's columns, read for orders in the app (orders.js). reorder-patient-form writes them.
+const ORDER_COLUMNS = {
+  REORDER_TOKEN:          "text_mm3kvqxx",
+  REORDER_LINK:           "text_mm3khve4",
+  PATIENT_ORDER_RESPONSE: "color_mm3kjykc",
+};
+
 // Auth configuration
 const AUTH = {
   TOKEN_BYTES: 32,                    // 32 bytes = 64 hex chars
@@ -94,4 +101,4 @@ const GROUPS = {
   NOT_ACTIVE: "group_mkp19fyp",
 };
 
-module.exports = { SUBSCRIPTION_BOARD_ID, COLUMNS, PATIENT_COLUMNS, AUTH, GROUPS };
+module.exports = { SUBSCRIPTION_BOARD_ID, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS, AUTH, GROUPS };

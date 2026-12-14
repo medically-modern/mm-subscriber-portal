@@ -62,6 +62,14 @@ The kinds below were added on 2026-12-07 (§5.134 step 4, "fill the silences"). 
 - **Escalate when:** it repeats the next hour.
 - **Claude Code:** "Read the last login-text-not-sent alert for mm-patient-portal (ntfy skill) and find RingCentral's answer in its Railway logs."
 
+## app-order-answer-failed
+- **What it means:** a patient answered their order in the iPhone or Android app and reorder-patient-form could not save all of it, or could not be reached. Once an hour.
+- **Impact:** that order may not be confirmed. The texted link still works, unless part of the answer was saved.
+- **Is it us?** reorder-patient-form or Monday down, or `REORDER_API_URL` wrong. The status is in the alert.
+- **Do:** check `GET /health` on reorder-patient-form. To switch orders in the app off, remove `REORDER_API_URL` from mm-patient-portal; the texted link is not affected.
+- **Escalate when:** it repeats the next hour.
+- **Claude Code:** "Read the last app-order-answer-failed alert for mm-patient-portal and find the [orders] lines in its Railway logs."
+
 ## login-code-not-sent
 - **What it means:** a patient asked the iPhone app for a sign-in code and it was not sent: Monday could not be read, or RingCentral refused the text. The patient is told it is on its way (by design: the app never reveals whether a phone is known). Once an hour.
 - **Impact:** that patient cannot sign in to the app; if RingCentral or Monday is down, no patient can.

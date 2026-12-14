@@ -14,7 +14,7 @@ function fakeRedis() {
   };
 }
 const row = (uid, dob, extra = {}) => ({ uid, dob, itemId: `item-${uid}`, name: `Patient ${uid}`, ...extra });
-function setup({ rows = [row("u1", "1/2/1980")], env = { PRODUCTION_SMS_ENABLED: "true" }, sendSMS, find } = {}) {
+function setup({ rows = [row("u1", "1/2/1980")], env = { PRODUCTION_SMS_ENABLED: "true", APP_ALL_SUBSCRIBERS: "true" }, sendSMS, find } = {}) {
   const texts = [], alerts = [], logs = [], redis = fakeRedis();
   const api = createLoginCode({
     redis, env, secret: () => "test-secret", findPatients: find || (async () => rows),
@@ -80,10 +80,18 @@ test("codes an hour are limited, known phone or not, and the counter always expi
   }
 });
 
+test("until the app is opened to everyone, a real subscriber gets no text and can't sign in", async () => {
+  const s = setup({ env: { PRODUCTION_SMS_ENABLED: "true" }, rows: [row("t", "1/2/1980", { name: "[TEST] One" }), row("real", "3/4/1990")] }); await ask(s);
+  assert.equal((await s.api.verifyCode(PHONE, s.code(), "3/4/1990")).status, 401);
+  assert.equal((await s.api.verifyCode(PHONE, s.code(), "1/2/1980")).token, "session:t");
+  const real = setup({ env: { PRODUCTION_SMS_ENABLED: "true" }, rows: [row("real", "3/4/1990")] }); await ask(real);
+  assert.equal(real.texts.length, 0);
+});
+
 test("production texting off: only a phone whose every patient is [TEST] is texted", async () => {
   const test1 = row("t", "1/2/1980", { name: "[TEST] One" });
   let s = setup({ env: {}, rows: [test1] }); await ask(s); assert.equal(s.texts.length, 1);
-  s = setup({ env: {}, rows: [test1, row("real", "1/2/1981")] }); await ask(s); assert.equal(s.texts.length, 0);
+  s = setup({ env: { APP_ALL_SUBSCRIBERS: "true" }, rows: [test1, row("real", "1/2/1981")] }); await ask(s); assert.equal(s.texts.length, 0);
 });
 
 test("no code, phone, birth date or name in the logs, the alerts or Redis values", async () => {

@@ -85,6 +85,9 @@ const ORDER_COLUMNS = {
   PATIENT_ORDER_RESPONSE: "color_mm3kjykc",
 };
 
+// "Patient Help Message": the reorder form and the app both write it (monday.js appendHelpMessage).
+const HELP_MESSAGE_COLUMN = "long_text_mm3xnb6k";
+
 // Auth configuration
 const AUTH = {
   TOKEN_BYTES: 32,                    // 32 bytes = 64 hex chars
@@ -101,4 +104,4 @@ const GROUPS = {
   NOT_ACTIVE: "group_mkp19fyp",
 };
 
-module.exports = { SUBSCRIPTION_BOARD_ID, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS, AUTH, GROUPS };
+module.exports = { SUBSCRIPTION_BOARD_ID, HELP_MESSAGE_COLUMN, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS, AUTH, GROUPS };

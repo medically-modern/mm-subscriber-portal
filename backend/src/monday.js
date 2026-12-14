@@ -1,4 +1,4 @@
-const { SUBSCRIPTION_BOARD_ID, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS } = require("./config");
+const { SUBSCRIPTION_BOARD_ID, HELP_MESSAGE_COLUMN, COLUMNS, ORDER_COLUMNS, PATIENT_COLUMNS } = require("./config");
 const { enqueueWriteAndWait, startWorker } = require("./queue");
 const { createFridayForward } = require("./fridayForward");
 const { createFridayShadow } = require("./fridayShadow");
@@ -300,26 +300,24 @@ async function getPatientData(uid) {
   };
 }
 
-// ─── Create subitem for patient request ───
+// ─── A message or request from the app ───
+// Saved where the reorder form saves its "Need a hand?" messages, in the same format (reorder-patient-form
+// writeHelpMessage): the Command Center's Patient Questions and Communications inbox read that column
+// (command-center-test services/monday-gateway/reorderQuestionsRules.mjs), so staff have nowhere new to look.
+// One entry: "[12/14/26, 2:03 PM ET]", then "[topic]" when there is one, then the words. Newest last.
 
-// What the patient typed goes in as GraphQL variables, never inside the query text: escaping only the quotes let a
-// message with a backslash before a quote end the string and add its own mutation.
-async function createPatientRequest(parentItemId, requestType, details) {
-  const data = await mondayQuery(
-    `mutation ($parent: ID!, $name: String!) { create_subitem(parent_item_id: $parent, item_name: $name, column_values: "{}") { id name } }`,
-    { parent: validateNumericId(parentItemId, "parent item ID"), name: `[Portal] ${requestType}` }
-  );
+async function appendHelpMessage(uid, message, topic) {
+  const item = await findPatientByUid(uid);
+  if (!item) throw new Error("Patient not found");
 
-  if (data.create_subitem?.id) {
-    // An update's body is HTML.
-    const body = String(details || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
-    await mondayQuery(
-      `mutation ($item: ID!, $body: String!) { create_update(item_id: $item, body: $body) { id } }`,
-      { item: validateNumericId(data.create_subitem.id, "subitem ID"), body }
-    );
-  }
+  const stamp = new Date().toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "short", timeStyle: "short" });
+  const entry = `[${stamp} ET]\n${topic ? `[${topic}]\n` : ""}${message}`;
+  const existing = extractNoteText(item.column_values.find((c) => c.id === HELP_MESSAGE_COLUMN));
 
-  return data.create_subitem;
+  await mondayQuery(WRITE_MUTATION, {
+    boardId: SUBSCRIPTION_BOARD_ID, itemId: validateNumericId(item.id, "item ID"), columnId: HELP_MESSAGE_COLUMN,
+    value: JSON.stringify({ text: existing ? `${existing}\n\n${entry}` : entry }),
+  });
 }
 
 // ═══════════════════════════════════════════════════════
@@ -667,7 +665,7 @@ module.exports = {
   findOrderRows,
   findPatientByUid,
   getPatientData,
-  createPatientRequest,
+  appendHelpMessage,
   updatePatientData,
   appendPatientNote,
   pauseSubscription,

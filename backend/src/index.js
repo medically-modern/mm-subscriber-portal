@@ -5,7 +5,7 @@ const rateLimit = require("express-rate-limit");
 const { RedisStore } = require("rate-limit-redis");
 const cookieParser = require("cookie-parser");
 const { issueSession, requestMagicLink, verifyMagicLink, requireAuth, logout, COOKIE_OPTIONS } = require("./auth");
-const { findPatientsByPhone, findOrderRows, getPatientData, createPatientRequest, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
+const { findPatientsByPhone, findOrderRows, getPatientData, appendHelpMessage, updatePatientData, appendPatientNote, pauseSubscription, initWriteQueue } = require("./monday");
 const { queueHealthCheck } = require("./queue");
 const { redis, getCachedPatientData, cachePatientData, invalidatePatientCache, healthCheck } = require("./redis");
 const { alertNow, onceEvery, safeError, missingSettings, installCrashAlerts } = require("./alertWatch");
@@ -302,7 +302,7 @@ app.post("/api/me/pause", apiLimiter, requireAuth, reviewRoutes, async (req, res
   }
 });
 
-// POST /api/me/request — Submit a patient request (creates Monday subitem)
+// POST /api/me/request — Submit a patient message or request (Patient Help Message, as the reorder form)
 app.post("/api/me/request", apiLimiter, requireAuth, reviewRoutes, async (req, res) => {
   try {
     const { type, details } = req.body;
@@ -315,22 +315,17 @@ app.post("/api/me/request", apiLimiter, requireAuth, reviewRoutes, async (req, r
       return res.status(400).json({ error: "Details required (max 1000 chars)" });
     }
 
-    // Get the patient's Monday item ID
-    const data = await getPatientData(req.uid);
-    if (!data) {
-      return res.status(404).json({ error: "Patient not found" });
-    }
-
-    const typeLabels = {
+    // The topic staff see above the patient's words. A question has none, as on the reorder form.
+    const topics = {
       pause: "Pause Subscription",
       resume: "Resume Subscription",
       change_subscription: "Change Subscription",
       update_info: "Update Information",
-      question: "Patient Question",
+      question: "",
       delete_account: "Delete App Account", // Apple 5.1.1(v): the app offers deletion; the team handles what the law lets us delete
     };
 
-    await createPatientRequest(data.itemId, typeLabels[type], details);
+    await appendHelpMessage(req.uid, String(details).trim(), topics[type]);
 
     // Invalidate cache so next load shows fresh data
     await invalidatePatientCache(req.uid);

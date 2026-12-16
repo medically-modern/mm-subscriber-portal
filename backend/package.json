@@ -21,6 +21,6 @@
     "@ringcentral/sdk": "^4.7.3"
   },
   "engines": {
-    "node": ">=18"
+    "node": "22.x"
   }
 }
